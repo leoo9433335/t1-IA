@@ -1,208 +1,172 @@
-import pandas as pd
-import numpy as np
-from sklearn.model_selection import train_test_split
-import os
 import random
+from itertools import combinations
 
-# ==================== CONFIGURAÇÃO ====================
-CLASSE_MAPEAMENTO = {
-    0: "Tem jogo (ninguém venceu, ainda há casas vazias)",
-    1: "X venceu",
-    2: "O venceu",
-    3: "Empate (tabuleiro cheio, ninguém venceu)"
-}
+import pandas as pd
 
-random.seed(42)
-np.random.seed(42)
+SEED = 42
+N_PER_CLASSE = 200
 
-# Função para verificar vitória
-def check_win(board):
-    """Verifica se alguém venceu no tabuleiro"""
-    lines = [
-        [0,1,2], [3,4,5], [6,7,8],  # linhas
-        [0,3,6], [1,4,7], [2,5,8],  # colunas
-        [0,4,8], [2,4,6]            # diagonais
-    ]
-    for line in lines:
-        s = sum(board[i] for i in line)
+LINHAS_VITORIA = [
+    (0, 1, 2), (3, 4, 5), (6, 7, 8),
+    (0, 3, 6), (1, 4, 7), (2, 5, 8),
+    (0, 4, 8), (2, 4, 6),
+]
+
+CLASSES = {0: "tem_jogo", 1: "x_venceu", 2: "o_venceu", 3: "empate"}
+
+COLUNAS_FEATURES = [f"pos_{i}" for i in range(9)]
+COLUNAS = COLUNAS_FEATURES + ["class"]
+
+
+def vencedor(b):
+    for i, j, k in LINHAS_VITORIA:
+        s = b[i] + b[j] + b[k]
         if s == 3:
-            return 1  # X venceu
-        elif s == -3:
-            return 2  # O venceu
-    return 0  # nenhum venceu
+            return 1
+        if s == -3:
+            return 2
+    return 0
 
-# Classificar estado do jogo
-def classificar_estado(board):
-    """Classifica o estado do jogo em uma das 4 classes"""
-    win = check_win(board)
-    has_blank = 0 in board
-    
-    if win == 1:
-        return 1  # X venceu
-    elif win == 2:
-        return 2  # O venceu
-    elif not has_blank:
-        return 3  # Empate (tabuleiro cheio)
-    else:
-        return 0  # Tem jogo (ninguém venceu e ainda há casas)
 
-# Gerar casos sintéticos de "Tem jogo"
-def gerar_casos_tem_jogo(num_casos=200):
-    """Gera casos sintéticos de estados intermediários do jogo"""
-    casos = []
-    tentativas = 0
-    max_tentativas = num_casos * 10
-    
-    while len(casos) < num_casos and tentativas < max_tentativas:
-        tentativas += 1
-        
-        # Gerar um tabuleiro aleatório
-        board = [random.choice([0, 1, -1]) for _ in range(9)]
-        
-        # Verificar se é um estado válido de "Tem jogo"
-        if check_win(board) == 0 and 0 in board:  # Ninguém venceu e há casas vazias
-            casos.append(board)
-    
-    return casos
+def rotular(b):
+    v = vencedor(b)
+    if v:
+        return v
+    return 0 if 0 in b else 3
 
-# Gerar casos sintéticos de "Empate"
-def gerar_casos_empate(num_casos=200):
-    """Gera casos sintéticos de empate (tabuleiro cheio, ninguém venceu)"""
-    casos = []
-    tentativas = 0
-    max_tentativas = num_casos * 50  # Aumentar tentativas
-    
-    while len(casos) < num_casos and tentativas < max_tentativas:
-        tentativas += 1
-        
-        # Estratégia: garantir que os 9 espaços tenham X ou O
-        # com número similar para não haver padrão vencedor
-        x_count = random.randint(4, 5)
-        o_count = 9 - x_count
-        
-        # Criar lista com x's e o's
-        board_list = [1] * x_count + [-1] * o_count
-        random.shuffle(board_list)
-        board = board_list
-        
-        # Verificar se é um estado válido de empate (ninguém venceu)
-        if check_win(board) == 0 and 0 not in board:  # Ninguém venceu e tabuleiro cheio
-            if board not in casos:  # Evitar duplicatas
-                casos.append(board)
-    
-    return casos
 
-print("=" * 70)
-print("LIMPEZA E PROCESSAMENTO DO DATASET - TIC TAC TOE")
-print("=" * 70)
+def carregar_uci(path="tic-tac-toe.data"):
+    df = pd.read_csv(path, header=None)
+    m = {"x": 1, "o": -1, "b": 0}
+    return df.iloc[:, :9].apply(lambda c: c.map(m)).values.tolist()
 
-# Carregar dataset original
-print("\n[1] Carregando dataset original...")
-data_path = 'tic-tac-toe.data'
-df = pd.read_csv(data_path, header=None)
-print(f"    Total de registros: {len(df)}")
 
-# Mapear posições: x=1, o=-1, b=0
-print("\n[2] Mapeando valores: x→1, o→-1, b→0")
-mapping = {'x': 1, 'o': -1, 'b': 0}
-df_features = df.iloc[:, :9].apply(lambda x: x.map(mapping))
+def simular_partida(rng):
+    # Joga uma partida válida X-O-X-... escolhendo casas aleatórias
+    # e devolve os estados intermediários (sem vencedor, com casa vazia).
+    b = [0] * 9
+    casas = list(range(9))
+    rng.shuffle(casas)
+    estados = []
+    turno = 1
+    for c in casas:
+        b[c] = turno
+        if vencedor(b):
+            break
+        if 0 in b:
+            estados.append(tuple(b))
+        turno = -turno
+    return estados
 
-# Classificar em 4 classes
-print("\n[3] Reclassificando em 4 classes:")
-print("    Classe 0: Tem jogo (ninguém venceu, há casas vazias)")
-print("    Classe 1: X venceu")
-print("    Classe 2: O venceu")
-print("    Classe 3: Empate (tabuleiro cheio)")
 
-new_data = []
-for idx, row in df_features.iterrows():
-    board = row.values.tolist()
-    label = classificar_estado(board)
-    new_data.append(board + [label])
+def gerar_tem_jogo(n, seed=SEED):
+    rng = random.Random(seed)
+    pool = set()
+    while len(pool) < n * 5 and len(pool) < 50_000:
+        for s in simular_partida(rng):
+            pool.add(s)
+    out = [list(t) for t in pool]
+    rng.shuffle(out)
+    return out[:n]
 
-# GERAR CASOS SINTÉTICOS DE "TEM JOGO"
-print("\n[3.1] Gerando casos sintéticos de 'Tem jogo'...")
-print("      (Dataset original não possui estados intermediários)")
-casos_tem_jogo = gerar_casos_tem_jogo(250)
-print(f"      ✓ {len(casos_tem_jogo)} casos sintéticos gerados")
-for board in casos_tem_jogo:
-    new_data.append(board + [0])  # Classe 0 = Tem jogo
 
-# GERAR CASOS SINTÉTICOS DE "EMPATE"
-print("\n[3.2] Gerando casos sintéticos de 'Empate'...")
-print("      (Dataset original possui apenas 16 empates)")
-casos_empate = gerar_casos_empate(32)  # Apenas 32 casos adicionais
-print(f"      ✓ {len(casos_empate)} casos sintéticos gerados")
-for board in casos_empate:
-    new_data.append(board + [3])  # Classe 3 = Empate
+def gerar_empates():
+    # Tabuleiros cheios com 5 X e 4 O (X começa) sem três em linha.
+    out = []
+    for x_pos in combinations(range(9), 5):
+        b = [-1] * 9
+        for p in x_pos:
+            b[p] = 1
+        if not vencedor(b):
+            out.append(b)
+    return out
 
-# Criar novo DataFrame com nomes de variáveis contendo "32"
-new_df = pd.DataFrame(new_data, columns=[f'pos_32_{i}' for i in range(9)] + ['class'])
 
-# Verificar distribuição
-print("\n[4] Distribuição de classes antes do balanceamento:")
-class_dist = new_df['class'].value_counts().sort_index()
-for cls, count in class_dist.items():
-    print(f"    Classe {cls} ({CLASSE_MAPEAMENTO[cls]}): {count} amostras")
+def dedup(lista):
+    return [list(t) for t in {tuple(b) for b in lista}]
 
-# Balancear: 200 amostras por classe (ou menos se não houver)
-print("\n[5] Balanceando dataset (200 amostras por classe)...")
-balanced_list = []
-for cls in [0, 1, 2, 3]:
-    cls_df = new_df[new_df['class'] == cls]
-    sample_size = min(200, len(cls_df))
-    if len(cls_df) >= 200:
-        balanced_list.append(cls_df.sample(200, random_state=42))
-        print(f"    Classe {cls}: 200 amostras selecionadas")
-    else:
-        balanced_list.append(cls_df)
-        print(f"    Classe {cls}: {len(cls_df)} amostras (todas usadas)")
 
-balanced_df = pd.concat(balanced_list, ignore_index=True)
+def split_estratificado(df, frac_treino=0.70, frac_val=0.15, seed=SEED):
+    treino, val, teste = [], [], []
+    for c in [0, 1, 2, 3]:
+        sub = df[df["class"] == c].sample(frac=1, random_state=seed + 1).reset_index(drop=True)
+        n = len(sub)
+        n_t = round(n * frac_treino)
+        n_v = round(n * frac_val)
+        treino.append(sub.iloc[:n_t])
+        val.append(sub.iloc[n_t:n_t + n_v])
+        teste.append(sub.iloc[n_t + n_v:])
+    treino = pd.concat(treino).sample(frac=1, random_state=seed + 2).reset_index(drop=True)
+    val = pd.concat(val).sample(frac=1, random_state=seed + 3).reset_index(drop=True)
+    teste = pd.concat(teste).sample(frac=1, random_state=seed + 4).reset_index(drop=True)
+    return treino, val, teste
 
-# Salvar dataset balanceado
-print("\n[6] Salvando dataset balanceado...")
-balanced_df.to_csv('tic-tac-toe_balanced.csv', index=False)
-print(f"    ✓ Arquivo: tic-tac-toe_balanced.csv")
-print(f"    Total de amostras: {len(balanced_df)}")
 
-# Dividir em treino (70%), validação (15%), teste (15%)
-print("\n[7] Dividindo dataset em treino/validação/teste...")
-X = balanced_df.iloc[:, :9]
-y = balanced_df['class']
+def montar_dataset():
+    uci = carregar_uci()
+    print(f"UCI: {len(uci)} linhas")
 
-# Primeiro: treino (70%) e temp (30%)
-X_train, X_temp, y_train, y_temp = train_test_split(
-    X, y, test_size=0.3, stratify=y, random_state=42
-)
+    pools = {0: [], 1: [], 2: [], 3: []}
+    for b in uci:
+        pools[rotular(b)].append(b)
+    print("Após reclassificar UCI:")
+    for c, lst in pools.items():
+        print(f"  {c} {CLASSES[c]}: {len(lst)}")
 
-# Segundo: temp dividido em validação (50% de 30% = 15%) e teste (15%)
-X_val, X_test, y_val, y_test = train_test_split(
-    X_temp, y_temp, test_size=0.5, stratify=y_temp, random_state=42
-)
+    # UCI só tem fim de jogo, então tem_jogo precisa ser gerado.
+    # Geramos por simulação de partidas válidas para garantir que os
+    # estados sejam alcançáveis num jogo real (X joga primeiro e alterna).
+    pools[0].extend(gerar_tem_jogo(N_PER_CLASSE * 2))
 
-# Criar DataFrames com labels
-train_df = pd.concat([X_train.reset_index(drop=True), y_train.reset_index(drop=True)], axis=1)
-val_df = pd.concat([X_val.reset_index(drop=True), y_val.reset_index(drop=True)], axis=1)
-test_df = pd.concat([X_test.reset_index(drop=True), y_test.reset_index(drop=True)], axis=1)
+    # Empates do UCI são poucos. Enumera todos os 5X+4O sem 3-em-linha.
+    pools[3].extend(gerar_empates())
 
-# Salvar arquivos
-train_df.to_csv('train_32.csv', index=False)
-val_df.to_csv('validation_32.csv', index=False)
-test_df.to_csv('test_32.csv', index=False)
+    for c in pools:
+        pools[c] = dedup(pools[c])
 
-print(f"    ✓ Treino: {len(train_df)} amostras (train_32.csv)")
-print(f"    ✓ Validação: {len(val_df)} amostras (validation_32.csv)")
-print(f"    ✓ Teste: {len(test_df)} amostras (test_32.csv)")
+    # Por garantia, evita que o mesmo tabuleiro caia em duas classes.
+    visto = {}
+    for c in [1, 2, 3, 0]:
+        for b in pools[c]:
+            visto.setdefault(tuple(b), c)
+    pools = {0: [], 1: [], 2: [], 3: []}
+    for tup, c in visto.items():
+        pools[c].append(list(tup))
 
-# Mostrar distribuição final
-print("\n[8] Distribuição final de classes:")
-for split_name, split_df in [("Treino", train_df), ("Validação", val_df), ("Teste", test_df)]:
-    print(f"\n    {split_name}:")
-    for cls in range(4):
-        count = (split_df['class'] == cls).sum()
-        print(f"        Classe {cls}: {count} amostras")
+    print("Pool após dedup global:")
+    for c, lst in pools.items():
+        print(f"  {c} {CLASSES[c]}: {len(lst)}")
 
-print("\n" + "=" * 70)
-print("✓ PROCESSAMENTO CONCLUÍDO COM SUCESSO!")
-print("=" * 70)
+    rng = random.Random(SEED)
+    linhas = []
+    for c in [0, 1, 2, 3]:
+        pool = pools[c][:]
+        rng.shuffle(pool)
+        n = min(N_PER_CLASSE, len(pool))
+        if n < N_PER_CLASSE:
+            print(f"  AVISO: classe {c} ({CLASSES[c]}) com {n} amostras")
+        for b in pool[:n]:
+            linhas.append(b + [c])
+
+    return pd.DataFrame(linhas, columns=COLUNAS)
+
+
+if __name__ == "__main__":
+    df = montar_dataset()
+    df.to_csv("tic-tac-toe_balanced.csv", index=False)
+    print(f"\nDataset balanceado: {len(df)} amostras")
+    print(df["class"].value_counts().sort_index().to_dict())
+
+    treino, val, teste = split_estratificado(df)
+    treino.to_csv("train.csv", index=False)
+    val.to_csv("validation.csv", index=False)
+    teste.to_csv("test.csv", index=False)
+
+    for nome, d in [("treino", treino), ("validação", val), ("teste", teste)]:
+        print(f"  {nome}: {len(d)}  {d['class'].value_counts().sort_index().to_dict()}")
+
+    erros = sum(
+        rotular(row[COLUNAS_FEATURES].tolist()) != row["class"]
+        for _, row in df.iterrows()
+    )
+    print(f"\nInconsistências rótulo vs regra: {erros}")

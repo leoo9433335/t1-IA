@@ -1,29 +1,24 @@
-import pandas as pd
 import joblib
+import pandas as pd
 
-# Carregar o modelo MLP salvo
-mlp_model = joblib.load('mlp_model.pkl')
+mlp_model = joblib.load("mlp_model.pkl")
 
-def get_game_state(board: list, algorithm="MLP"):
-    game_state_cells = [to_cell(cell) for cell in board]
+COLUNAS_FEATURES = [f"pos_{i}" for i in range(9)]
 
-    # regra determinística primeiro
-    if has_won(CELL_X, game_state_cells):
+
+def get_game_state(board, algorithm="MLP"):
+    cells = [to_cell(c) for c in board]
+
+    if has_won(CELL_X, cells):
         return X_GANHOU
-    if has_won(CELL_O, game_state_cells):
+    if has_won(CELL_O, cells):
         return O_GANHOU
-    if CELL_B in game_state_cells:
+    if CELL_B in cells:
         return TEM_JOGO
-    
-    # fallback MLP (opcional)
+
     if algorithm == "MLP":
-        input_numeric = [cell.value for cell in game_state_cells]
-        input_df = pd.DataFrame([{
-            columnNames[i]: input_numeric[i] for i in range(9)
-        }])
+        numeric = [c.value for c in cells]
+        df = pd.DataFrame([dict(zip(COLUNAS_FEATURES, numeric))])
+        return mlp_model.predict(df)[0]
 
-        # Prever o estado do jogo usando o modelo MLP
-        return mlp_model.predict(input_df)[0]
-
-    # Caso o algoritmo não seja MLP, retornar um estado padrão
     return TEM_JOGO
