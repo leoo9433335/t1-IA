@@ -71,14 +71,17 @@ def gerar_tem_jogo(n, seed=SEED):
 
 
 def gerar_empates():
-    # Tabuleiros cheios com 5 X e 4 O (X começa) sem três em linha.
+    # Enumera tabuleiros cheios sem três em linha. C(9,5)=126 disposições para
+    # X; só 16 não têm vencedor. O caso 4X+5O é matematicamente equivalente
+    # (jogo onde O começa) e dá outras 16 disposições válidas. Total base: 32.
     out = []
-    for x_pos in combinations(range(9), 5):
-        b = [-1] * 9
-        for p in x_pos:
-            b[p] = 1
-        if not vencedor(b):
-            out.append(b)
+    for n_x in (4, 5):
+        for x_pos in combinations(range(9), n_x):
+            b = [-1] * 9
+            for p in x_pos:
+                b[p] = 1
+            if not vencedor(b):
+                out.append(b)
     return out
 
 
